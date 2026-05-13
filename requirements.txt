@@ -1,0 +1,6 @@
+streamlit
+numpy
+beautifulsoup4
+requests
+pyvis
+networkx
