@@ -1,3 +1,5 @@
+import json
+import math
 import sys
 from pathlib import Path
 
@@ -32,21 +34,31 @@ st.title("PageRank Visualizer")
 
 
 def rank_to_color(rank: float, min_rank: float, max_rank: float) -> str:
-    if max_rank == min_rank:
-        t = RankColor.NEUTRAL_T
+    if max_rank <= min_rank or math.isclose(max_rank, min_rank):
+            t = RankColor.NEUTRAL_T
     else:
+        # Normalizacja liniowa
         t = (rank - min_rank) / (max_rank - min_rank)
-    r = int(RankColor.RED_MAX * t)
-    g = int(RankColor.GREEN_MAX * (1 - t))
-    b = int(RankColor.BLUE_MAX * (1 - t))
+        t = max(0.0, min(1.0, t))
+
+    t_transformed = math.sqrt(t)
+
+    r = int(RankColor.RGB_MIN[0] + t_transformed * (RankColor.RGB_MAX[0] - RankColor.RGB_MIN[0]))
+    g = int(RankColor.RGB_MIN[1] + t_transformed * (RankColor.RGB_MAX[1] - RankColor.RGB_MIN[1]))
+    b = int(RankColor.RGB_MIN[2] + t_transformed * (RankColor.RGB_MAX[2] - RankColor.RGB_MIN[2]))
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
 def rank_to_size(rank: float, min_rank: float, max_rank: float) -> float:
-    if max_rank == min_rank:
+    if max_rank <= min_rank or math.isclose(max_rank, min_rank):
         return NodeVisuals.SIZE_DEFAULT
-    t = (rank - min_rank) / (max_rank - min_rank)
-    return NodeVisuals.SIZE_MIN + t * NodeVisuals.SIZE_MAX
+    log_min = math.log1p(min_rank)
+    log_max = math.log1p(max_rank)
+    log_current = math.log1p(rank)
+    
+    t = (log_current - log_min) / (log_max - log_min)
+    t = max(0.0, min(1.0, t))
+    return NodeVisuals.SIZE_MIN + t * (NodeVisuals.SIZE_MAX - NodeVisuals.SIZE_MIN)
 
 
 def build_pyvis_graph(nodes: list[str], edges: list[tuple], ranks: np.ndarray) -> Network:
@@ -86,24 +98,46 @@ def build_pyvis_graph(nodes: list[str], edges: list[tuple], ranks: np.ndarray) -
             size=rank_to_size(rank, min_rank, max_rank),
             font={"size": NodeVisuals.FONT_SIZE},
             x=float(x) * GraphLayout.SCALE,
-            y=float(y) * GraphLayout.SCALE,
-            physics=False,
+            y=float(y) * GraphLayout.SCALE
         )
 
     for source, target in edges:
         if source in node_index and target in node_index:
-            net.add_edge(node_index[source], node_index[target], color=GraphVisuals.EDGE_COLOR, arrows="to")
+            net.add_edge(node_index[source], node_index[target], color=GraphVisuals.EDGE_COLOR, arrows="to",  arrowStrikethrough=False, )
 
-    net.set_options("""
-    {
-      "interaction": {
-        "hover": true,
-        "tooltipDelay": 100,
-        "navigationButtons": true
-      },
-      "physics": { "enabled": false }
+    # 1. Definiujemy opcje jako czysty słownik Pythona
+    options_dict = {
+        "edges": {
+            "smooth": False,              
+            "color": {
+                "color": "#3a3a3a",       
+                "highlight": "#5c5c5c"    
+            },
+            "width": 1   
+        },
+        "physics": {
+        "solver": "barnesHut",
+        "barnesHut": {
+            "gravitationalConstant": -12000, # Silne odpychanie (Repel force) zapobiegające nachodzeniu
+            "centralGravity": 0.05,          # Średnie przyciąganie do środka (Center force)
+            "springLength": 150,             # Krótkie sprężyny (Link distance) dla zwartych klastrów
+            "springConstant": 0.02,         # Elastyczne sprężyny
+            "damping": 0.99              # Płynne wygaszanie ruchu (brak "drżenia" grafu)
+        },
+        "minVelocity": 0.75,                # Szybkie zatrzymywanie obliczeń po ułożeniu grafu
+        "stabilization": {
+            "enabled": True,
+            "iterations": 1200,             # Wstępne ułożenie przed pokazaniem, aby uniknąć wybuchu na ekranie
+            "updateInterval": 25
+        }
+        }
     }
-    """)
+    
+    # 2. Bezpieczna konwersja słownika do poprawnego stringa JSON
+    options_json = json.dumps(options_dict)
+    
+    # 3. Przekazanie idealnie sformatowanego JSON do Pyvis
+    net.set_options(options_json)
     return net
 
 
@@ -139,6 +173,7 @@ with st.sidebar:
     else:
         st.subheader("Obsidian settings")
         vault_path = st.text_input("Vault folder path", placeholder="C:/Users/you/Documents/MyVault")
+        input_tags = st.text_input("Selected tags", value="")
 
     run_button = st.button("Run PageRank", type="primary", use_container_width=True)
 
@@ -152,8 +187,13 @@ if run_button:
             if not vault_path or not Path(vault_path).is_dir():
                 st.error("Vault path does not exist or is not a directory.")
                 st.stop()
+            selected_tags = [t.strip().lower().replace('#', '') for t in input_tags.split(",") if t.strip()]
+
+
             source = ObsidianSource()
-            source.fetch(vault_path)
+            source.nodes = []
+            source.edges = []
+            source.fetch(vault_path, selected_tags)
 
     if source.scrape_errors:
         for err in source.scrape_errors:

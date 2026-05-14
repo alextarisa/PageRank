@@ -68,7 +68,6 @@ class NodeVisuals:
 
 
 class RankColor:
-    RED_MAX = 255
-    GREEN_MAX = 180
-    BLUE_MAX = 80
-    NEUTRAL_T = 0.5
+    RGB_MIN = (42, 42, 42)
+    RGB_MAX = (229, 57, 57)
+    NEUTRAL_T = 0.3
